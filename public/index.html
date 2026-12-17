@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LUMANDA'S AUTOPILOT AI</title>
+<style>
+* { box-sizing: border-box; }
+body {
+  background: #080e1a;
+  color: white;
+  font-family: Arial, sans-serif;
+  margin: 0;
+  padding: 25px;
+}
+h1 { color: #38bdf8; }
+.subtitle { color: #94a3b8; }
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 18px;
+}
+.card {
+  background: #111c30;
+  border: 1px solid #263750;
+  border-radius: 12px;
+  padding: 22px;
+}
+h2 { font-size: 18px; }
+.pending { color: #fbbf24; }
+.online { color: #22c55e; }
+.number { font-size: 32px; color: #38bdf8; }
+footer { margin-top: 30px; color: #94a3b8; }
+
+#profit-form label {
+  display: block;
+  margin-top: 12px;
+}
+#profit-form input {
+  width: 100%;
+  padding: 9px;
+  margin-top: 5px;
+  background: #080e1a;
+  color: white;
+  border: 1px solid #263750;
+  border-radius: 6px;
+}
+#profit-form button {
+  width: 100%;
+  margin-top: 15px;
+  padding: 10px;
+  background: #38bdf8;
+  color: #080e1a;
+  border: none;
+  border-radius: 6px;
+  font-weight: bold;
+  cursor: pointer;
+}
+</style>
+</head>
+<body>
+<h1>LUMANDA'S AUTOPILOT AI</h1>
+<p class="subtitle">Your 24/7 Intelligent Business Manager</p>
+<p class="online">Server connected | Testing mode</p>
+<div class="grid">
+<div class="card">
+<h2>Daily Product Discovery</h2>
+<div class="number">10</div>
+<p>Maximum new products per day</p>
+<p id="research-status" class="pending">Ready to discover products</p>
+<button id="discover-products" type="button">Discover Products</button>
+<div id="research-results"></div>
+</div>
+<div class="card">
+<h2>Shopify Management</h2>
+<p id="shopify-status" class="pending">Checking connection...</p>
+<p>Products, pricing and inventory</p>
+<button id="load-products" type="button">
+  Load My Shopify Products
+</button>
+
+<div id="shopify-products">
+  Your products will appear here.
+</div>
+</div>
+<div class="card" id="product-approvals">
+<h2>Owner Approval Queue</h2>
+<p>Publishing and live price changes remain pending until you explicitly approve them here.</p>
+<button id="refresh-product-approvals" type="button">Refresh Approvals</button>
+<div id="product-approval-results">No approvals loaded.</div>
+</div>
+<div class="card">
+<h3>Product Intelligence Center</h3>
+
+<button id="audit-products" type="button">
+  Run Product Audit
+</button>
+
+<div id="product-audit">
+  Ready to inspect your Shopify catalog.
+</div>
+</div>
+
+<div class="card">
+<h2>Supplier Research Center</h2>
+<p>Find suppliers, prices and shipping information.</p>
+<form id="supplier-form">
+<input id="supplier-name" type="text"
+placeholder="Enter product name"
+maxlength="200" required
+style="width:100%;padding:10px;margin-bottom:10px;">
+<button type="submit">Find Suppliers</button>
+</form>
+<p id="supplier-status" class="pending">
+Ready to search. Searches use API credits.
+</p>
+<div id="supplier-results"></div>
+</div>
+
+<div class="card">
+<h2>Competitor Price Center</h2>
+<p>Research competing retail prices.</p>
+<form id="competitor-form">
+<input id="competitor-name" type="text"
+placeholder="Enter product name or model"
+maxlength="200" required
+style="width:100%;padding:10px;margin-bottom:10px;">
+<button type="submit">Compare Prices</button>
+</form>
+<p id="competitor-status" class="pending">
+Ready to compare. Searches use API credits.
+</p>
+<div id="competitor-results"></div>
+</div>
+
+<div class="card">
+<h2>Intelligent Pricing Center</h2>
+<p>Beat competitor prices while protecting profits.</p>
+<form id="pricing-form">
+<label>Total product cost ($)</label>
+<input name="totalCost" type="number" min="0"
+step="0.01" required>
+<label>Competitor price ($)</label>
+<input name="competitorPrice" type="number"
+min="0.01" step="0.01" required>
+<label>Minimum profit ($)</label>
+<input name="minimumProfit" type="number"
+min="0" step="0.01" value="0.20" required>
+<label>Beat competitor by ($)</label>
+<input name="undercut" type="number"
+min="0.01" step="0.01" value="0.01" required>
+<button type="submit">Recommend Price</button>
+</form>
+<p id="pricing-result" aria-live="polite">
+Ready to calculate.
+</p>
+</div>
+<div class="card">
+<h2>Customer Demand Center</h2>
+<p>Potential sales opportunities for products we do not carry.</p>
+<div class="number" id="demand-count">0</div>
+<p>Saved product opportunities</p>
+<button id="load-demand" type="button">
+View Opportunities
+</button>
+<div id="demand-results">
+Ready to load saved opportunities.
+</div>
+</div>
+
+<div class="card">
+<h2>Inventory Monitoring Center</h2>
+<p id="inventory-status" class="pending">Ready to monitor inventory</p>
+<button id="check-inventory" type="button">Check Inventory</button>
+<div id="inventory-results"></div>
+<h3>Inventory Change History</h3>
+<p>Automatic checks: Every hour while online</p>
+<button id="load-inventory-history" type="button">
+View Inventory Changes
+</button>
+<div id="inventory-history-results">
+Ready to retrieve inventory changes.
+</div>
+
+<p>Low stock threshold: 5 units</p>
+<p>Automatic inventory changes: OFF</p>
+</div>
+<div class="card">
+<h2>Advertising Center</h2>
+<p class="online">Marketing Engine connected</p>
+<p>Create free promotional drafts.</p>
+
+<form id="marketing-form">
+
+<label>Product name</label>
+<input name="productName" type="text"
+placeholder="Enter product name" required>
+
+<label>Selling price ($)</label>
+<input name="price" type="number"
+min="0.01" step="0.01" required>
+
+<label>Verified product benefit</label>
+<textarea name="benefit"
+placeholder="Enter a product feature"></textarea>
+
+<button type="submit">Generate Marketing</button>
+
+</form>
+
+<p>Advertising budget: $0</p>
+<p>Automatic publishing: OFF</p>
+
+<div id="marketing-results">
+Ready to generate promotional content.
+</div>
+</div>
+<div class="card">
+<h2>Financial Management</h2>
+<p id="finance-status" class="pending">Ready to load financial data</p>
+<p>Reporting period: Last 60 days</p>
+
+<button id="load-finance" type="button">
+Refresh Financial Report
+</button>
+
+<div id="finance-results">
+<p>Total orders: --</p>
+<p>Paid orders: --</p>
+<p>Total order value: --</p>
+<p>Paid order value: --</p>
+<p>Refunds: --</p>
+<p>Discounts: --</p>
+<p>Net profit: Awaiting expense data</p>
+</div>
+
+<h3>Business Expense Tracker</h3>
+<p>Total expenses: <strong id="expense-total">$0.00</strong></p>
+
+<form id="expense-form">
+<label>Category</label>
+<select name="category" required>
+<option>Supplier costs</option>
+<option>Shipping</option>
+<option>Shopify fees</option>
+<option>Transaction fees</option>
+<option>Advertising</option>
+<option>Software</option>
+<option>Business supplies</option>
+<option>Other</option>
+</select>
+
+<label>Amount ($)</label>
+<input name="amount" type="number" min="0.01" step="0.01" required>
+
+<label>Date</label>
+<input name="date" type="date" required>
+
+<label>Description</label>
+<input name="description" type="text">
+
+<button type="submit">Save Expense</button>
+</form>
+
+<p id="expense-status">Ready</p>
+<button id="load-expenses" type="button">View Expense History</button>
+<div id="expense-results"></div>
+<hr>
+<h3>Product Profit Calculator</h3>
+<form id="profit-form">
+<label>Selling price ($)</label>
+<input name="sellingPrice" type="number" min="0.01" step="0.01" required>
+
+<label>Supplier cost ($)</label>
+<input name="supplierCost" type="number" min="0" step="0.01" required>
+
+<label>Shipping cost ($)</label>
+<input name="shippingCost" type="number" min="0" step="0.01" required>
+
+<label>Transaction fees ($)</label>
+<input name="transactionFee" type="number" min="0" step="0.01" required>
+
+<label>Other costs ($)</label>
+<input name="otherCosts" type="number" min="0" step="0.01" value="0" required>
+
+<button type="submit">Calculate Profit</button>
+</form>
+<p id="profit-result" aria-live="polite">Enter your product costs.</p>
+
+</div>
+<div class="card">
+<h2>Customer Hunter</h2>
+<p id="customer-status" class="online">Ready to search</p>
+<p>Find potential buyers from the last seven days.</p>
+<form id="customer-form">
+<input id="customer-keyword" type="text"
+placeholder="Enter product name" required>
+<button type="submit">Find Customers</button>
+</form>
+<p>Live searches use API credits.</p>
+<div id="customer-results"></div>
+</div>
+<div class="card">
+<h2>Orders and Fulfillment</h2>
+<p id="orders-status">Ready to retrieve orders</p>
+<p>Reporting period: Last 60 days</p>
+<button id="load-orders" type="button">
+Refresh Orders
+</button>
+<div id="orders-results"></div>
+<p>Automatic fulfillment: OFF</p>
+<p>Automatic cancellation: OFF</p>
+</div>
+<div class="card">
+<h2>Daily Business Reports</h2>
+<p id="report-status">Ready to generate report</p>
+<button id="generate-report" type="button">
+Generate Business Report
+</button>
+<div id="daily-report-results"></div>
+<p>Automatic scheduling: OFF</p>
+</div>
+<div class="card">
+<h2>Owner Controls</h2>
+<p id="owner-controls-status">Testing mode | Automatic spending: OFF | Automatic publishing: OFF</p>
+<p>Daily product discovery limit: 10</p>
+<p>All Shopify price changes and publications require a separate owner approval.</p>
+<button id="review-approvals" type="button">Review Pending Approvals</button>
+</div>
+</div>
+<footer>LUMANDA'S — If it's out there, we'll find it.</footer>
+
+<form method="POST" action="/logout">
+<button type="submit">Secure Logout</button>
+</form>
+
+<script src="/shopify-status.js"></script>
+<script src="/profit-calculator.js"></script>
+<script src="/supplier-search.js"></script>
+<script src="/competitor-search.js"></script>
+<script src="/pricing-center.js"></script>
+<script src="/customer-hunter.js"></script>
+<script src="/demand-center.js"></script>
+<script src="/marketing-center.js"></script>
+<script src="/finance-center.js"></script>
+<script src="/expense-center.js"></script>
+<script src="/orders-center.js"></script>
+<script src="/reports-center.js"></script>
+<script src="/inventory-center.js"></script>
+<script src="/inventory-history.js"></script>
+</body>
+</html>

@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LUMANDA'S | Owner Login</title>
+<style>
+* { box-sizing: border-box; }
+body {
+  background: #080e1a;
+  color: white;
+  font-family: Arial, sans-serif;
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+  margin: 0;
+  padding: 20px;
+}
+.login {
+  background: #111c30;
+  border: 1px solid #263750;
+  border-radius: 16px;
+  padding: 30px;
+  width: 100%;
+  max-width: 420px;
+}
+h1 { color: #38bdf8; font-size: 26px; }
+label { display: block; margin-top: 16px; }
+input, button {
+  width: 100%;
+  padding: 14px;
+  margin-top: 8px;
+  border-radius: 8px;
+  font-size: 16px;
+}
+input {
+  background: #080e1a;
+  color: white;
+  border: 1px solid #475569;
+}
+button {
+  background: #38bdf8;
+  color: #080e1a;
+  border: 0;
+  font-weight: bold;
+  cursor: pointer;
+  margin-top: 24px;
+}
+p { color: #94a3b8; }
+</style>
+</head>
+<body>
+<div class="login">
+<h1>LUMANDA'S AUTOPILOT AI</h1>
+<p>Private Owner Access</p>
+
+<form method="POST" action="/login">
+<label>Username</label>
+<input name="username" value="owner"
+autocomplete="username" required>
+
+<label>Password</label>
+<input name="password" type="password"
+autocomplete="current-password" required>
+
+<button type="submit">Secure Login</button>
+</form>
+
+<p>Authorized owner access only.</p>
+<p>If it's out there, we'll find it.</p>
+</div>
+</body>
+</html>

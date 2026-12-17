@@ -1,0 +1,12 @@
+node_modules/
+.env
+.env.*
+!.env.example
+data/
+logs/
+/data/demand.json
+/data/expenses.json*
+/data/reports/
+/data/auth/
+/data/inventory/
+/data/prices/
