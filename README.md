@@ -23,6 +23,30 @@ Requirements: Node.js 20 or newer and npm.
    directory with private file permissions.
 4. Start the server with `npm start`.
 
+### Owner password recovery
+
+This workspace has no verified owner email address or email delivery
+integration, so email reset links are unavailable. To recover locally, open an
+interactive Codespaces terminal at the workspace root and run
+`npm run reset-owner-password`. Enter and confirm the new password at the
+hidden prompts; do not pass it as a command argument or pipe it into the
+command. Recovery verifies the workspace and existing owner record, preserves
+the owner account and other application data, updates the password using the
+existing scrypt format, and rotates the local session signing key. Existing
+sessions are invalidated by a session-version check on the next request,
+including when `SESSION_SECRET` is configured. The command never displays or
+logs the password or stored hash.
+
+### Product repair plan
+
+The owner-only Shopify audit can prepare a local, persistent proposal for each
+flagged product. Priorities are prices first, then images, descriptions,
+inventory, and listing/channel review. A price recommendation never invents a
+price; the owner must verify costs and margin. Shopify vendor labels are not
+verified supplier records. Approving a repair proposal records owner consent
+only and does not change Shopify, publish a listing, place an order, or spend
+money. The pending queue is stored in ignored `data/product-repair-plan.json`.
+
 The Shopify app needs `read_products`, `read_orders`, and `read_publications`
 for dashboard reads, plus `write_products` and `write_publications` for
 owner-approved product edits and publication. Product queries showing Online

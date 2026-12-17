@@ -18,7 +18,7 @@ async function updateShopifyStatus() {
       const missing = data.missingScopes || [];
       const domainMismatch = data.domainMatches === false;
       const identity = data.store && data.domain
-        ? `${data.store} (${data.domain})`
+        ? `${data.store} (${data.storeId}; ${data.domain})`
         : 'Shopify';
       const warnings = [];
       if (domainMismatch) {
@@ -559,92 +559,86 @@ async function runProductAudit() {
     report.textContent = 'Checking Shopify catalog...';
 
     try {
-      const response = await fetch('/api/shopify/products', {
+      const response = await fetch('/api/shopify/audit', {
         cache: 'no-store'
       });
 
       if (!response.ok) {
-        throw new Error('Shopify product request failed');
+        throw new Error('Shopify audit request failed');
       }
 
       const data = await response.json();
 
-      if (!data.success || !Array.isArray(data.products)) {
-        throw new Error('Invalid product data');
+      if (!data.success || !data.report?.counts ||
+          !Array.isArray(data.report.products)) {
+        throw new Error('Invalid audit report');
       }
 
-      const products = data.products;
-      const findings = [];
-
-      products.forEach(product => {
-        const variants = product.variants?.nodes || [];
-
-        const prices = variants.map(v => Number(v.price));
-        const missingPrice =
-          prices.length === 0 ||
-          prices.some(price => !Number.isFinite(price) || price <= 0);
-
-        const zeroInventory =
-          Number(product.totalInventory || 0) <= 0;
-
-        const draft = product.status === 'DRAFT';
-        const missingName = !product.title?.trim();
-        const missingImage = !product.featuredImage?.url;
-        const missingDescription = !product.descriptionHtml?.trim();
-        const unpublished = !(product.resourcePublications?.nodes || [])
-          .some(item =>
-            item.publication?.name?.toLowerCase() === 'online store' &&
-            item.isPublished
-          );
-
-        if (missingPrice || zeroInventory || draft || missingName ||
-            missingImage || missingDescription || unpublished) {
-          const issues = [];
-
-          if (missingName) issues.push('Missing product name');
-          if (missingPrice) issues.push('Missing or zero price');
-          if (missingImage) issues.push('Missing product image');
-          if (missingDescription) issues.push('Missing description');
-          if (zeroInventory) issues.push('Zero inventory');
-          if (draft) issues.push('Draft status');
-          if (unpublished) issues.push('Not published to Online Store');
-
-          findings.push({
-            title: product.title || 'Unnamed product',
-            issues
-          });
-        }
-      });
-
       report.replaceChildren();
-
       const summary = document.createElement('h3');
-      summary.textContent =
-        `Audit complete: ${products.length} products checked`;
-
+      summary.textContent = `Read-only audit: ${data.report.counts.total} products`;
       report.appendChild(summary);
 
-      const count = document.createElement('p');
-      count.textContent =
-        `${findings.length} products need attention.`;
+      const shop = document.createElement('p');
+      shop.textContent = `${data.report.shop.name} | ${data.report.shop.id} | Canonical: ${data.report.shop.canonicalDomain} | Primary: ${data.report.shop.primaryDomain}`;
+      report.appendChild(shop);
 
-      report.appendChild(count);
+      const overview = document.createElement('p');
+      const counts = data.report.counts;
+      overview.textContent = `${counts.readyToSell} ready to sell; ${counts.needsAttention} need attention. Missing images: ${counts.missingImages}; descriptions: ${counts.missingDescriptions}; zero/missing prices: ${counts.missingOrZeroPrices}; inactive: ${counts.inactiveListings}; inventory: ${counts.inventoryIssues}; shipping: ${counts.shippingIssues}; missing vendor: ${counts.missingSupplierInfo}; unpublished: ${counts.unpublished}.`;
+      report.appendChild(overview);
 
-      findings.forEach(item => {
-        const card = document.createElement('div');
-        card.style.border = '1px solid #38bdf8';
-        card.style.padding = '10px';
-        card.style.margin = '10px 0';
+      const note = document.createElement('p');
+      note.textContent = `${data.report.supplierNote} ${data.report.shippingNote}`;
+      report.appendChild(note);
 
-        const name = document.createElement('strong');
-        name.textContent = item.title;
+      const tableWrap = document.createElement('div');
+      tableWrap.style.overflowX = 'auto';
+      const table = document.createElement('table');
+      table.style.width = '100%';
+      table.style.minWidth = '760px';
+      table.style.borderCollapse = 'collapse';
+      const head = document.createElement('tr');
+      ['Product', 'Verdict', 'Status', 'Supplier/vendor', 'Inventory', 'Shipping', 'Findings']
+        .forEach(label => {
+          const cell = document.createElement('th');
+          cell.textContent = label;
+          cell.style.textAlign = 'left';
+          cell.style.padding = '6px';
+          head.appendChild(cell);
+        });
+      const thead = document.createElement('thead');
+      thead.appendChild(head);
+      table.appendChild(thead);
 
-        const issues = document.createElement('p');
-        issues.textContent = item.issues.join(' | ');
-
-        card.append(name, issues);
-        report.appendChild(card);
+      const tbody = document.createElement('tbody');
+      data.report.products.forEach(product => {
+        const row = document.createElement('tr');
+        const values = [
+          product.title,
+          product.verdict,
+          product.status,
+          product.vendor || 'Not provided',
+          `${product.inventory} (${product.variantCount} variants)`,
+          product.shipping,
+          product.issues.join('; ') || 'No audit flags'
+        ];
+        values.forEach(value => {
+          const cell = document.createElement('td');
+          cell.textContent = value;
+          cell.style.padding = '6px';
+          cell.style.borderTop = '1px solid #263750';
+          row.appendChild(cell);
+        });
+        tbody.appendChild(row);
       });
+      table.appendChild(tbody);
+      tableWrap.appendChild(table);
+      report.appendChild(tableWrap);
+
+      const timestamp = document.createElement('small');
+      timestamp.textContent = `Audited ${new Date(data.report.auditedAt).toLocaleString()}. No Shopify changes were made.`;
+      report.appendChild(timestamp);
 
       button.textContent = 'Run Audit Again';
 
@@ -659,6 +653,119 @@ async function runProductAudit() {
 }
 
 runProductAudit();
+
+function setupProductRepairPlan() {
+  const prepare = document.getElementById('prepare-repair-plan');
+  const refresh = document.getElementById('refresh-repair-plan');
+  const container = document.getElementById('product-repair-plan-results');
+  if (!prepare || !refresh || !container) return;
+
+  function renderProposals(proposals) {
+    container.replaceChildren();
+    if (!proposals.length) {
+      container.textContent = 'No repair proposals are queued.';
+      return;
+    }
+
+    proposals.forEach(proposal => {
+      const section = document.createElement('section');
+      section.style.borderTop = '1px solid #263750';
+      section.style.padding = '10px 0';
+      const heading = document.createElement('h4');
+      heading.textContent = `${proposal.productTitle} | ${proposal.status}`;
+      section.appendChild(heading);
+      const evidence = document.createElement('p');
+      evidence.textContent = `Listing: ${proposal.productStatus || 'Unknown'} | Vendor label: ${proposal.vendor || 'Not provided'} | Shopify product ID: ${proposal.productId}`;
+      section.appendChild(evidence);
+
+      const recommendations = document.createElement('ol');
+      proposal.recommendations.forEach(item => {
+        const line = document.createElement('li');
+        line.textContent = `${item.priority}: ${item.area} - ${item.action}`;
+        recommendations.appendChild(line);
+      });
+      section.appendChild(recommendations);
+
+      if (proposal.status === 'pending') {
+        for (const [action, label] of [
+          ['approve', 'Approve proposal'],
+          ['reject', 'Dismiss proposal']
+        ]) {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.textContent = label;
+          button.addEventListener('click', async () => {
+            button.disabled = true;
+            try {
+              const response = await fetch(
+                `/api/shopify/repair-plan/${encodeURIComponent(proposal.id)}/${action}`,
+                { method: 'POST' }
+              );
+              const result = await response.json();
+              if (!response.ok || !result.success ||
+                  result.shopifyChangesApplied !== false) {
+                throw new Error(result.error || 'Proposal review failed');
+              }
+              await loadProposals();
+            } catch (error) {
+              button.disabled = false;
+              window.alert('Unable to review this proposal.');
+            }
+          });
+          section.appendChild(button);
+        }
+      } else if (proposal.status === 'approved') {
+        const note = document.createElement('p');
+        note.textContent = 'Approved by owner; Shopify changes were not applied.';
+        section.appendChild(note);
+      }
+      container.appendChild(section);
+    });
+  }
+
+  async function loadProposals() {
+    container.textContent = 'Loading repair proposals...';
+    try {
+      const response = await fetch('/api/shopify/repair-plan', {
+        cache: 'no-store'
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success ||
+          !Array.isArray(result.proposals)) {
+        throw new Error('Repair proposal request failed');
+      }
+      renderProposals(result.proposals);
+    } catch (error) {
+      container.textContent = 'Unable to load repair proposals.';
+    }
+  }
+
+  prepare.addEventListener('click', async () => {
+    prepare.disabled = true;
+    prepare.textContent = 'Preparing proposals...';
+    try {
+      const response = await fetch('/api/shopify/repair-plan', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}'
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) {
+        throw new Error(result.error || 'Could not prepare proposals');
+      }
+      await loadProposals();
+    } catch (error) {
+      container.textContent = 'Unable to prepare repair proposals.';
+    } finally {
+      prepare.disabled = false;
+      prepare.textContent = 'Prepare Repair Plan';
+    }
+  });
+  refresh.addEventListener('click', loadProposals);
+}
+
+setupProductRepairPlan();
+
 function setupProductDiscovery() {
   const button = document.getElementById('discover-products');
   const status = document.getElementById('research-status');

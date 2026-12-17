@@ -277,7 +277,15 @@ async function checkConnection() {
         },
         body: JSON.stringify({
           query: `{
-            shop { name myshopifyDomain }
+            shop {
+              id
+              name
+              myshopifyDomain
+              primaryDomain {
+                host
+                url
+              }
+            }
             currentAppInstallation {
               accessScopes { handle }
             }
@@ -302,10 +310,16 @@ async function checkConnection() {
 
     return {
       connected: true,
+      storeId: data.data.shop.id,
       store: data.data.shop.name,
       domain: data.data.shop.myshopifyDomain,
+      primaryDomain: data.data.shop.primaryDomain?.host || null,
+      primaryDomainUrl: data.data.shop.primaryDomain?.url || null,
       configuredDomain: SHOP,
-      domainMatches: data.data.shop.myshopifyDomain.toLowerCase() === SHOP,
+      domainMatches: [
+        data.data.shop.myshopifyDomain,
+        data.data.shop.primaryDomain?.host
+      ].some(domain => domain?.toLowerCase() === SHOP),
       mode: 'Read-only testing',
       missingScopes: getMissingScopes(
         data.data.currentAppInstallation.accessScopes.map(
@@ -391,6 +405,7 @@ async function getProducts() {
                 nodes {
                   id
                   title
+                  vendor
                   descriptionHtml
                   status
                   totalInventory
@@ -421,6 +436,7 @@ async function getProducts() {
                       inventoryPolicy
                       inventoryItem {
                         tracked
+                        requiresShipping
                       }
                     }
                   }
@@ -472,6 +488,7 @@ async function getProducts() {
                         inventoryPolicy
                         inventoryItem {
                           tracked
+                          requiresShipping
                         }
                       }
                     }

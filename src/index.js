@@ -33,7 +33,7 @@ app.use((req, res, next) => {
 });
 
 app.get('/login', (req, res) => {
-  if (req.session.authenticated) {
+  if (auth.isAuthenticated(req.session)) {
     return res.redirect('/');
   }
 
@@ -42,8 +42,9 @@ app.get('/login', (req, res) => {
 
 app.post('/login', auth.loginLimiter, (req, res) => {
   const { username, password } = req.body || {};
+  const sessionVersion = auth.authenticateOwner(username, password);
 
-  if (!auth.verifyOwner(username, password)) {
+  if (sessionVersion === null) {
     return res.status(401).send(
       'Invalid credentials. <a href="/login">Try again</a>'
     );
@@ -56,6 +57,7 @@ app.post('/login', auth.loginLimiter, (req, res) => {
     }
 
     req.session.authenticated = true;
+  req.session.ownerSessionVersion = sessionVersion;
 
     req.session.save(error => {
       if (error) {
@@ -156,6 +158,93 @@ app.get('/api/shopify/products', async (req, res) => {
         ? error.message
         : 'Unable to retrieve products'
     });
+  }
+});
+app.get('/api/shopify/audit', async (req, res) => {
+  try {
+    const { checkConnection, getProducts } = require('./modules/shopify');
+    const { auditProducts } = require('./modules/product-audit');
+    const identity = await checkConnection();
+    if (!identity.connected) {
+      return res.status(502).json({
+        success: false,
+        error: 'Unable to verify Shopify store identity'
+      });
+    }
+    const products = await getProducts();
+    res.json({
+      success: true,
+      report: auditProducts(identity, products)
+    });
+  } catch (error) {
+    logError(error, req);
+    res.status(502).json({
+      success: false,
+      error: 'Unable to complete the read-only Shopify product audit'
+    });
+  }
+});
+app.get('/api/shopify/repair-plan', (req, res) => {
+  try {
+    const { list } = require('./modules/product-repair-plan');
+    res.json({ success: true, proposals: list() });
+  } catch (error) {
+    logError(error, req);
+    res.status(500).json({
+      success: false,
+      error: 'Unable to retrieve product repair proposals'
+    });
+  }
+});
+app.post('/api/shopify/repair-plan', async (req, res) => {
+  try {
+    const { checkConnection, getProducts } = require('./modules/shopify');
+    const { auditProducts } = require('./modules/product-audit');
+    const { createFromAudit } = require('./modules/product-repair-plan');
+    const identity = await checkConnection();
+    if (!identity.connected) {
+      return res.status(502).json({
+        success: false,
+        error: 'Unable to verify Shopify store identity'
+      });
+    }
+    const report = auditProducts(identity, await getProducts());
+    const result = createFromAudit(report);
+    res.status(201).json({ success: true, ...result });
+  } catch (error) {
+    logError(error, req);
+    res.status(500).json({
+      success: false,
+      error: 'Unable to prepare product repair proposals'
+    });
+  }
+});
+app.post('/api/shopify/repair-plan/:id/approve', (req, res) => {
+  try {
+    const { approveProposal } = require('./modules/product-repair-plan');
+    const proposal = approveProposal(req.params.id);
+    res.json({
+      success: true,
+      proposal,
+      shopifyChangesApplied: false
+    });
+  } catch (error) {
+    logError(error, req);
+    res.status(400).json({ success: false, error: error.message });
+  }
+});
+app.post('/api/shopify/repair-plan/:id/reject', (req, res) => {
+  try {
+    const { rejectProposal } = require('./modules/product-repair-plan');
+    const proposal = rejectProposal(req.params.id);
+    res.json({
+      success: true,
+      proposal,
+      shopifyChangesApplied: false
+    });
+  } catch (error) {
+    logError(error, req);
+    res.status(400).json({ success: false, error: error.message });
   }
 });
 app.post('/api/shopify/products/:id/save', async (req, res) => {

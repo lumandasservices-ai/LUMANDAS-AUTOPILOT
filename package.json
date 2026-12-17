@@ -6,7 +6,8 @@
   "scripts": {
     "test": "node --test src/modules/*.test.js",
     "start": "node src/index.js",
-    "setup-owner": "node scripts/setup-owner.js"
+    "setup-owner": "node scripts/setup-owner.js",
+    "reset-owner-password": "node scripts/reset-owner-password.js"
   },
   "repository": {
     "type": "git",

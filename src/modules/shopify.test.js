@@ -408,8 +408,13 @@ test('connection status exposes the configured and canonical Shopify domains', a
     json: async () => ({
       data: {
         shop: {
+          id: 'gid://shopify/Shop/123',
           name: 'Lumandas',
-          myshopifyDomain: 'azk4bp-3i.myshopify.com'
+          myshopifyDomain: 'azk4bp-3i.myshopify.com',
+          primaryDomain: {
+            host: 'lumandas.myshopify.com',
+            url: 'https://lumandas.myshopify.com'
+          }
         },
         currentAppInstallation: { accessScopes: [] }
       }
@@ -419,9 +424,11 @@ test('connection status exposes the configured and canonical Shopify domains', a
   try {
     const status = await checkConnection();
     assert.equal(status.connected, true);
+    assert.equal(status.storeId, 'gid://shopify/Shop/123');
     assert.equal(status.configuredDomain, 'lumandas.myshopify.com');
     assert.equal(status.domain, 'azk4bp-3i.myshopify.com');
-    assert.equal(status.domainMatches, false);
+    assert.equal(status.primaryDomain, 'lumandas.myshopify.com');
+    assert.equal(status.domainMatches, true);
   } finally {
     global.fetch = originalFetch;
   }

@@ -3,12 +3,14 @@ const path = require('path');
 const crypto = require('crypto');
 const session = require('express-session');
 const { rateLimit } = require('express-rate-limit');
+const {
+  getOwnerSessionVersion,
+  isSessionCurrent,
+  readOwner
+} = require('./owner-password-reset');
 
 const folder = path.resolve(__dirname, '../../data/auth');
-
-const owner = JSON.parse(
-  fs.readFileSync(path.join(folder, 'owner.json'), 'utf8')
-);
+readOwner(folder);
 
 const secret = process.env.SESSION_SECRET?.trim() || fs.readFileSync(
   path.join(folder, 'session.key'), 'utf8'
@@ -41,20 +43,32 @@ const loginLimiter = rateLimit({
   }
 });
 
-function verifyOwner(username, password) {
+function authenticateOwner(username, password) {
+  const owner = readOwner(folder);
   if (username !== owner.username ||
       typeof password !== 'string' ||
-      password.length > 1024) return false;
+      password.length > 1024) return null;
 
   const hash = crypto.scryptSync(password, owner.salt, 64);
   const expected = Buffer.from(owner.hash, 'hex');
 
-  return hash.length === expected.length &&
-    crypto.timingSafeEqual(hash, expected);
+  if (hash.length !== expected.length ||
+      !crypto.timingSafeEqual(hash, expected)) return null;
+
+  return Number.isSafeInteger(owner.sessionVersion)
+    ? owner.sessionVersion : 0;
+}
+
+function verifyOwner(username, password) {
+  return authenticateOwner(username, password) !== null;
+}
+
+function isAuthenticated(sessionState) {
+  return isSessionCurrent(sessionState, getOwnerSessionVersion(folder));
 }
 
 function requireOwner(req, res, next) {
-  if (req.session?.authenticated === true) {
+  if (isAuthenticated(req.session)) {
     return next();
   }
 
@@ -71,6 +85,8 @@ function requireOwner(req, res, next) {
 module.exports = {
   sessionMiddleware,
   loginLimiter,
+  authenticateOwner,
   verifyOwner,
+  isAuthenticated,
   requireOwner
 };
