@@ -20,6 +20,14 @@ Requirements: Node.js 20 or newer and npm.
    directory with private file permissions.
 4. Start the server with `npm start`.
 
+The Shopify app must be granted the Admin API scopes needed by the enabled
+features: `read_products`, `read_orders`, and `read_publications` for dashboard
+reads, plus `write_products` and `write_publications` for owner-approved
+product edits and publication. After changing app scopes, update the app's
+configuration and restart this server so it obtains a token with the new
+scopes before testing again. In particular, catalog
+queries that show Online Store publication status require `read_publications`.
+
 The exact startup command is `npm start` (equivalent to `node src/index.js`).
 The app listens on port 3000 by default; set `PORT` to change it. Use the
 workspace's HTTPS-forwarded port for browser login because the session cookie
