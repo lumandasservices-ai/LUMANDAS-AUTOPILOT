@@ -10,9 +10,13 @@ const owner = JSON.parse(
   fs.readFileSync(path.join(folder, 'owner.json'), 'utf8')
 );
 
-const secret = fs.readFileSync(
+const secret = process.env.SESSION_SECRET?.trim() || fs.readFileSync(
   path.join(folder, 'session.key'), 'utf8'
 ).trim();
+
+if (secret.length < 32) {
+  throw new Error('SESSION_SECRET must contain at least 32 characters.');
+}
 
 const sessionMiddleware = session({
   name: 'lumandas.sid',

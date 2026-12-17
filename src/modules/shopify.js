@@ -3,9 +3,60 @@ const API_VERSION = '2026-10';
 let cachedToken = null;
 let expiresAt = 0;
 
-const SHOP = 'lumandas.myshopify.com';
+const SHOP = (
+  process.env.SHOPIFY_SHOP_DOMAIN || 'lumandas.myshopify.com'
+).trim().toLowerCase();
+
+if (!/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.myshopify\.com$/.test(SHOP)) {
+  throw new Error('SHOPIFY_SHOP_DOMAIN must be a valid .myshopify.com domain.');
+}
+const REQUIRED_SCOPES = [
+  'write_products',
+  'read_inventory',
+  'read_locations',
+  'read_orders',
+  'read_publications',
+  'write_publications'
+];
 
 class ProductValidationError extends Error {}
+
+class ShopifyAccessScopeError extends Error {
+  constructor(scope) {
+    super(
+      `Shopify is missing the \`${scope}\` access scope. ` +
+      'Release an app version that requests it, approve the access update ' +
+      'in Shopify Admin, then restart this server.'
+    );
+    this.name = 'ShopifyAccessScopeError';
+    this.code = 'SHOPIFY_ACCESS_SCOPE_MISSING';
+    this.scope = scope;
+  }
+}
+
+function requestError(errors, fallbackMessage) {
+  const requiredAccess = (Array.isArray(errors) ? errors : [])
+    .map(error => error.extensions?.requiredAccess)
+    .find(value => typeof value === 'string');
+  const scope = requiredAccess?.match(
+    /`?([a-z][a-z0-9_]*)`?\s+access scope/i
+  )?.[1];
+
+  return scope
+    ? new ShopifyAccessScopeError(scope)
+    : new Error(fallbackMessage);
+}
+
+function getMissingScopes(grantedScopes) {
+  const granted = new Set(grantedScopes);
+  return REQUIRED_SCOPES.filter(scope => {
+    if (granted.has(scope)) return false;
+    const writeScope = scope.startsWith('read_')
+      ? `write_${scope.slice(5)}`
+      : null;
+    return !writeScope || !granted.has(writeScope);
+  });
+}
 
 async function shopifyGraphQL(query, variables = {}) {
   const token = await getAccessToken();
@@ -30,7 +81,7 @@ async function shopifyGraphQL(query, variables = {}) {
   const data = await response.json();
 
   if (!response.ok || data.errors || !data.data) {
-    throw new Error('Shopify request failed');
+    throw requestError(data.errors, 'Shopify request failed');
   }
 
   return data.data;
@@ -225,7 +276,12 @@ async function checkConnection() {
           'X-Shopify-Access-Token': token
         },
         body: JSON.stringify({
-          query: '{ shop { name myshopifyDomain } }'
+          query: `{
+            shop { name myshopifyDomain }
+            currentAppInstallation {
+              accessScopes { handle }
+            }
+          }`
         })
       }
     );
@@ -248,7 +304,14 @@ async function checkConnection() {
       connected: true,
       store: data.data.shop.name,
       domain: data.data.shop.myshopifyDomain,
-      mode: 'Read-only testing'
+      configuredDomain: SHOP,
+      domainMatches: data.data.shop.myshopifyDomain.toLowerCase() === SHOP,
+      mode: 'Read-only testing',
+      missingScopes: getMissingScopes(
+        data.data.currentAppInstallation.accessScopes.map(
+          scope => scope.handle
+        )
+      )
     };
 
   } catch (error) {
@@ -261,6 +324,44 @@ async function checkConnection() {
       message: 'Shopify connection failed'
     };
   }
+}
+
+async function reconnectShopify() {
+  cachedToken = null;
+  expiresAt = 0;
+
+  await getAccessToken();
+  const scopeData = await shopifyGraphQL(`
+    query {
+      currentAppInstallation {
+        accessScopes { handle }
+      }
+    }
+  `);
+  const grantedScopes = scopeData.currentAppInstallation.accessScopes
+    .map(scope => scope.handle)
+    .sort();
+  const missingScopes = getMissingScopes(grantedScopes);
+
+  if (missingScopes.length) {
+    return {
+      connected: true,
+      grantedScopes,
+      missingScopes
+    };
+  }
+
+  const [products, orders] = await Promise.all([
+    getProducts(),
+    getOrders()
+  ]);
+  return {
+    connected: true,
+    grantedScopes,
+    missingScopes,
+    productsCount: products.length,
+    ordersCount: orders.length
+  };
 }
 
 async function getProducts() {
@@ -335,7 +436,7 @@ async function getProducts() {
     const data = await response.json();
 
     if (!response.ok || data.errors) {
-      throw new Error(JSON.stringify(data.errors || data));
+      throw requestError(data.errors, 'Shopify product retrieval failed');
     }
 
     const page = data.data.products;
@@ -388,9 +489,10 @@ async function getProducts() {
         const variantData = await variantResponse.json();
 
         if (!variantResponse.ok || variantData.errors) {
-          throw new Error(JSON.stringify(
-            variantData.errors || variantData
-          ));
+          throw requestError(
+            variantData.errors,
+            'Shopify variant retrieval failed'
+          );
         }
 
         const nextPage = variantData.data?.product?.variants;
@@ -530,13 +632,15 @@ async function publishProduct(productId) {
 
 module.exports = {
   checkConnection,
+  reconnectShopify,
   getProducts,
   getProduct,
   updateProduct,
   publishProduct,
   assertCanPublishProduct,
   validateProductChanges,
-  ProductValidationError
+  ProductValidationError,
+  ShopifyAccessScopeError
 };
 async function getOrders() {
   const token = await getAccessToken();

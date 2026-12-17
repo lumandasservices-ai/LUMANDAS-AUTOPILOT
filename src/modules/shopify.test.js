@@ -4,7 +4,11 @@ const {
   assertCanPublishProduct,
   publishProduct,
   updateProduct,
-  ProductValidationError
+  ProductValidationError,
+  ShopifyAccessScopeError,
+  checkConnection,
+  getProducts,
+  reconnectShopify
 } = require('./shopify');
 
 const productId = 'gid://shopify/Product/123';
@@ -203,5 +207,222 @@ test('saving rejects a zero price before sending Shopify mutations', async () =>
     );
   } finally {
     mock.restore();
+  }
+});
+
+test('product reads report the missing Shopify access scope', async () => {
+  const originalFetch = global.fetch;
+  process.env.SHOPIFY_CLIENT_ID = 'test-client';
+  process.env.SHOPIFY_CLIENT_SECRET = 'test-secret';
+  global.fetch = async (url, options = {}) => {
+    if (String(url).endsWith('/admin/oauth/access_token')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          access_token: 'test-token',
+          expires_in: 3600
+        })
+      };
+    }
+
+    assert.equal(options.method, 'POST');
+    assert.equal(
+      JSON.parse(options.body).query.includes('mutation'),
+      false
+    );
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        errors: [{
+          message: 'Access denied for resourcePublications field.',
+          extensions: {
+            code: 'ACCESS_DENIED',
+            requiredAccess: '`read_publications` access scope.'
+          }
+        }]
+      })
+    };
+  };
+
+  try {
+    await assert.rejects(getProducts(), error => {
+      assert.ok(error instanceof ShopifyAccessScopeError);
+      assert.equal(error.scope, 'read_publications');
+      assert.equal(error.code, 'SHOPIFY_ACCESS_SCOPE_MISSING');
+      assert.match(error.message, /approve the access update/);
+      return true;
+    });
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test('reconnect refreshes the token and checks products and orders read-only', async () => {
+  const originalFetch = global.fetch;
+  const calls = [];
+  process.env.SHOPIFY_CLIENT_ID = 'test-client';
+  process.env.SHOPIFY_CLIENT_SECRET = 'test-secret';
+  global.fetch = async (url, options = {}) => {
+    if (String(url).endsWith('/admin/oauth/access_token')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          access_token: 'fresh-test-token',
+          expires_in: 3600
+        })
+      };
+    }
+
+    const query = JSON.parse(options.body).query;
+    calls.push(query);
+    assert.equal(query.includes('mutation'), false);
+
+    if (query.includes('currentAppInstallation')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          data: {
+            currentAppInstallation: {
+              accessScopes: [
+                'write_products',
+                'read_inventory',
+                'read_locations',
+                'read_orders',
+                'write_publications'
+              ].map(handle => ({ handle }))
+            }
+          }
+        })
+      };
+    }
+
+    if (query.includes('products(first: 50')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          data: {
+            products: {
+              pageInfo: { hasNextPage: false, endCursor: null },
+              nodes: []
+            }
+          }
+        })
+      };
+    }
+
+    if (query.includes('orders(first: 50')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          data: {
+            orders: {
+              pageInfo: { hasNextPage: false, endCursor: null },
+              nodes: []
+            }
+          }
+        })
+      };
+    }
+
+    throw new Error('Unexpected mocked Shopify request');
+  };
+
+  try {
+    const result = await reconnectShopify();
+    assert.equal(result.connected, true);
+    assert.deepEqual(result.missingScopes, []);
+    assert.equal(result.productsCount, 0);
+    assert.equal(result.ordersCount, 0);
+    assert.equal(calls.length, 3);
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test('reconnect reports unapproved scopes without reading Shopify data', async () => {
+  const originalFetch = global.fetch;
+  const calls = [];
+  process.env.SHOPIFY_CLIENT_ID = 'test-client';
+  process.env.SHOPIFY_CLIENT_SECRET = 'test-secret';
+  global.fetch = async (url, options = {}) => {
+    if (String(url).endsWith('/admin/oauth/access_token')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          access_token: 'fresh-test-token',
+          expires_in: 3600
+        })
+      };
+    }
+
+    const query = JSON.parse(options.body).query;
+    calls.push(query);
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        data: {
+          currentAppInstallation: {
+            accessScopes: [
+              'read_inventory',
+              'read_locations',
+              'read_orders',
+              'read_products'
+            ].map(handle => ({ handle }))
+          }
+        }
+      })
+    };
+  };
+
+  try {
+    const result = await reconnectShopify();
+    assert.deepEqual(result.missingScopes, [
+      'write_products',
+      'read_publications',
+      'write_publications'
+    ]);
+    assert.equal(result.productsCount, undefined);
+    assert.equal(result.ordersCount, undefined);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].includes('mutation'), false);
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test('connection status exposes the configured and canonical Shopify domains', async () => {
+  const originalFetch = global.fetch;
+  process.env.SHOPIFY_CLIENT_ID = 'test-client';
+  process.env.SHOPIFY_CLIENT_SECRET = 'test-secret';
+  global.fetch = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({
+      data: {
+        shop: {
+          name: 'Lumandas',
+          myshopifyDomain: 'azk4bp-3i.myshopify.com'
+        },
+        currentAppInstallation: { accessScopes: [] }
+      }
+    })
+  });
+
+  try {
+    const status = await checkConnection();
+    assert.equal(status.connected, true);
+    assert.equal(status.configuredDomain, 'lumandas.myshopify.com');
+    assert.equal(status.domain, 'azk4bp-3i.myshopify.com');
+    assert.equal(status.domainMatches, false);
+  } finally {
+    global.fetch = originalFetch;
   }
 });

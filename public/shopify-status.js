@@ -15,8 +15,22 @@ async function updateShopifyStatus() {
     const data = await response.json();
 
     if (data.connected === true) {
-      status.textContent = 'Connected to Shopify';
-      status.style.color = '#22c55e';
+      const missing = data.missingScopes || [];
+      const domainMismatch = data.domainMatches === false;
+      const identity = data.store && data.domain
+        ? `${data.store} (${data.domain})`
+        : 'Shopify';
+      const warnings = [];
+      if (domainMismatch) {
+        warnings.push(`configured domain is ${data.configuredDomain}`);
+      }
+      if (missing.length) {
+        warnings.push(`access update needed: ${missing.join(', ')}`);
+      }
+      status.textContent = warnings.length
+        ? `Connected to ${identity}; ${warnings.join('; ')}`
+        : `Connected to ${identity}`;
+      status.style.color = warnings.length ? '#fbbf24' : '#22c55e';
     } else {
       status.textContent = 'Not connected';
       status.style.color = '#ef4444';
@@ -321,6 +335,54 @@ async function loadShopifyProducts() {
 }
 
 loadShopifyProducts();
+
+function setupShopifyReconnect() {
+  const reconnect = document.getElementById('reconnect-shopify');
+  const verify = document.getElementById('verify-shopify-reconnect');
+  const status = document.getElementById('shopify-reconnect-status');
+  if (!reconnect || !verify || !status) return;
+
+  reconnect.addEventListener('click', () => {
+    window.open(
+      'https://admin.shopify.com/store/lumandas/apps',
+      '_blank',
+      'noopener,noreferrer'
+    );
+    verify.hidden = false;
+    status.textContent =
+      'In Shopify Admin, open the installed Autopilot app and approve its access update. Return here and verify.';
+  });
+
+  verify.addEventListener('click', async () => {
+    verify.disabled = true;
+    status.textContent =
+      'Refreshing Shopify authorization and checking read-only access...';
+    try {
+      const response = await fetch('/api/shopify/reconnect', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' }
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) {
+        const missing = result.missingScopes || [];
+        status.textContent = missing.length
+          ? `Shopify still needs these approved scopes: ${missing.join(', ')}.`
+          : result.error || 'Unable to verify Shopify authorization.';
+        return;
+      }
+      status.textContent =
+        `Authorization verified. Read-only checks: ${result.productsCount} products and ${result.ordersCount} orders.`;
+      await updateShopifyStatus();
+      document.getElementById('load-products')?.click();
+    } catch (error) {
+      status.textContent = 'Unable to verify Shopify authorization.';
+    } finally {
+      verify.disabled = false;
+    }
+  });
+}
+
+setupShopifyReconnect();
 
 async function loadProductApprovals() {
   const container = document.getElementById('product-approval-results');

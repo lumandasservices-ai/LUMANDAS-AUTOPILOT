@@ -1,5 +1,9 @@
 require('dotenv').config();
-const { checkConnection } = require('./modules/shopify');
+const {
+  checkConnection,
+  reconnectShopify,
+  ShopifyAccessScopeError
+} = require('./modules/shopify');
 const express = require('express');
 const helmet = require('helmet');
 const path = require('path');
@@ -112,6 +116,28 @@ app.get('/api/shopify/status', async (req, res) => {
   const status = await checkConnection();
   res.json(status);
 });
+app.post('/api/shopify/reconnect', async (req, res) => {
+  try {
+    const result = await reconnectShopify();
+    if (result.missingScopes.length) {
+      return res.status(409).json({
+        success: false,
+        error: `Shopify access is still missing: ${result.missingScopes.join(', ')}.`,
+        ...result
+      });
+    }
+    res.json({ success: true, ...result });
+  } catch (error) {
+    logError(error, req);
+    const missingScope = error instanceof ShopifyAccessScopeError;
+    res.status(missingScope ? 403 : 500).json({
+      success: false,
+      error: missingScope
+        ? error.message
+        : 'Unable to verify Shopify authorization'
+    });
+  }
+});
 app.get('/api/shopify/products', async (req, res) => {
   try {
     const { getProducts } = require('./modules/shopify');
@@ -123,9 +149,12 @@ app.get('/api/shopify/products', async (req, res) => {
     });
   } catch (error) {
     logError(error, req);
-    res.status(500).json({
+    const missingScope = error instanceof ShopifyAccessScopeError;
+    res.status(missingScope ? 403 : 500).json({
       success: false,
-      error: 'Unable to retrieve products'
+      error: missingScope
+        ? error.message
+        : 'Unable to retrieve products'
     });
   }
 });
