@@ -7,6 +7,9 @@ customerForm.addEventListener('submit', async (event) => {
 
   const keyword = document.getElementById('customer-keyword').value.trim();
   if (!keyword) return;
+  if (!window.confirm(
+    'Customer Hunter may incur paid API charges. Proceed?'
+  )) return;
 
   const button = customerForm.querySelector('button');
   button.disabled = true;

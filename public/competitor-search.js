@@ -7,6 +7,9 @@ competitorForm.addEventListener('submit', async (event) => {
 
   const productName = document.getElementById('competitor-name').value.trim();
   if (!productName) return;
+  if (!window.confirm(
+    'This competitor search may incur paid API charges. Proceed?'
+  )) return;
 
   const button = competitorForm.querySelector('button');
   button.disabled = true;

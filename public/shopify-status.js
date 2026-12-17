@@ -605,6 +605,9 @@ function setupProductDiscovery() {
   if (!button || !status || !results) return;
 
   button.addEventListener('click', async () => {
+    if (!window.confirm(
+      'Product discovery may incur paid API charges. Proceed?'
+    )) return;
     button.disabled = true;
     status.textContent = 'Researching products...';
     results.replaceChildren();

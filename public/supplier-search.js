@@ -7,6 +7,9 @@ supplierForm.addEventListener('submit', async (event) => {
 
   const productName = document.getElementById('supplier-name').value.trim();
   if (!productName) return;
+  if (!window.confirm(
+    'This supplier search may incur paid API charges. Proceed?'
+  )) return;
 
   const button = supplierForm.querySelector('button');
   button.disabled = true;
