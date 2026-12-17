@@ -8,11 +8,56 @@ const express = require('express');
 const helmet = require('helmet');
 const path = require('path');
 const { logError } = require('./modules/error-logger');
+const {
+  createShopifyWebhookService,
+  WebhookError,
+  SUPPORTED_TOPICS
+} = require('./modules/shopify-webhooks');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
 
 app.use(helmet());
+const shopifyWebhookService = createShopifyWebhookService({
+  backgroundProcessing: true,
+  getAllowedShopDomains: async () => {
+    const identity = await checkConnection();
+    if (!identity.connected) {
+      throw new Error('Unable to verify Shopify shop for webhook');
+    }
+    return [identity.domain, identity.primaryDomain, identity.configuredDomain];
+  },
+  getOrder: orderId => require('./modules/shopify').getOrderById(orderId),
+  logger: logError
+});
+
+app.post(
+  '/webhooks/shopify',
+  express.raw({ type: 'application/json', limit: '2mb' }),
+  async (req, res) => {
+    try {
+      const result = await shopifyWebhookService.receive({
+        rawBody: req.body,
+        signature: req.get('X-Shopify-Hmac-Sha256'),
+        webhookId: req.get('X-Shopify-Webhook-Id'),
+        topic: req.get('X-Shopify-Topic'),
+        shopDomain: req.get('X-Shopify-Shop-Domain')
+      });
+      res.status(result.duplicate ? 200 : 202).json({
+        received: true,
+        duplicate: result.duplicate
+      });
+    } catch (error) {
+      if (!(error instanceof WebhookError)) logError(error, req);
+      res.status(error.statusCode || 503).json({
+        received: false,
+        error: error instanceof WebhookError
+          ? error.message
+          : 'Unable to accept Shopify webhook'
+      });
+    }
+  }
+);
 app.use(express.json());
 
 // Private owner authentication
@@ -109,6 +154,53 @@ app.get('/api/status', (req, res) => {
       'Scheduling',
     ]
   });
+});
+
+app.get('/api/shopify/webhooks/status', async (req, res) => {
+  try {
+    const events = shopifyWebhookService.list();
+    let subscriptions = null;
+    let subscriptionStatus = 'unknown';
+    try {
+      subscriptions = await require('./modules/shopify')
+        .getWebhookSubscriptions();
+      subscriptionStatus = 'verified';
+    } catch (error) {
+      subscriptionStatus = error instanceof ShopifyAccessScopeError
+        ? `missing scope: ${error.scope}`
+        : 'unable to verify with Shopify';
+    }
+    const counts = events.reduce((summary, event) => {
+      summary[event.status] = (summary[event.status] || 0) + 1;
+      return summary;
+    }, {});
+    const host = req.get('x-forwarded-host') || req.get('host');
+    const protocol = req.get('x-forwarded-proto') || req.protocol;
+    res.json({
+      success: true,
+      configured: Boolean(process.env.SHOPIFY_CLIENT_SECRET),
+      apiVersion: require('./modules/shopify').API_VERSION,
+      endpoint: `${protocol}://${host}/webhooks/shopify`,
+      topics: [...SUPPORTED_TOPICS],
+      subscriptionStatus,
+      subscriptions: subscriptions?.map(subscription => ({
+        ...subscription,
+        topic: String(subscription.topic).toLowerCase().replace(/_/g, '/')
+      })) || null,
+      counts,
+      events: events.slice(-30).reverse().map(event => ({
+        topic: event.topic,
+        receivedAt: event.receivedAt,
+        status: event.status,
+        attempts: event.attempts,
+        orderSnapshot: event.orderSnapshot || null,
+        lastError: event.lastError || null
+      }))
+    });
+  } catch (error) {
+    logError(error, req);
+    res.status(500).json({ success: false, error: 'Unable to read webhook status' });
+  }
 });
 
 app.use(express.static(
@@ -653,6 +745,12 @@ app.get('/api/inventory/summary', async (req, res) => {
 });
 
 require('./modules/inventory-scheduler').startInventoryScheduler();
+
+try {
+  shopifyWebhookService.resumePending();
+} catch (error) {
+  logError(error, { method: 'SHOPIFY_WEBHOOK', path: '/startup-recovery' });
+}
 
 
 app.get('/api/inventory/history', (req, res) => {

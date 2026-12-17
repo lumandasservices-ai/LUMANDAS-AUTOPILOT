@@ -79,6 +79,33 @@ The app listens on port 3000 by default; set `PORT` to change it. Use the
 workspace's HTTPS-forwarded port for browser login because the session cookie
 is secure-only.
 
+## Orders and webhooks
+
+Order history and line items require the Shopify `read_orders` scope; product
+vendor labels require `read_products`. Shopify may restrict historical orders
+to the most recent 60 days unless `read_all_orders` is requested and approved.
+The dashboard reports only orders Shopify returns, and reports a shipment only
+when Shopify returns a successful fulfillment with tracking evidence.
+
+Shopify webhooks use the app's `SHOPIFY_CLIENT_SECRET` for HMAC verification;
+the secret and raw webhook bodies are never stored. In the owner dashboard,
+refresh Orders to see the generated HTTPS endpoint and required topics. Add
+`orders/create`, `orders/paid`, `orders/cancelled`, `orders/updated`,
+`fulfillments/create`, and `fulfillments/update` in the Shopify Dev Dashboard
+for Admin API version `2026-10`. The exact endpoint is
+`https://<public-codespace-or-deployment-host>/webhooks/shopify`.
+The Codespaces forwarded port must be reachable by Shopify; use a public
+forwarded port only if the owner accepts that exposure, otherwise configure a
+stable HTTPS deployment URL and ensure the request reaches this app.
+
+Webhook records contain only event IDs, topics, order IDs, processing states,
+and a minimal Shopify-verified order snapshot. Duplicate IDs are ignored;
+temporary processing failures retry with bounded backoff and are logged in
+ignored `logs/errors.log`. Shopify Collective and vendor names are treated as
+routing clues only; verify the installed integration and assigned fulfillment
+service before taking manual action. This app never places supplier orders,
+issues refunds, or marks orders fulfilled.
+
 ## Safety and approvals
 
 Shopify credentials are read from environment variables and must not be

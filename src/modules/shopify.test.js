@@ -8,6 +8,8 @@ const {
   ShopifyAccessScopeError,
   checkConnection,
   getProducts,
+  getOrders,
+  getWebhookSubscriptions,
   reconnectShopify
 } = require('./shopify');
 
@@ -429,6 +431,176 @@ test('connection status exposes the configured and canonical Shopify domains', a
     assert.equal(status.domain, 'azk4bp-3i.myshopify.com');
     assert.equal(status.primaryDomain, 'lumandas.myshopify.com');
     assert.equal(status.domainMatches, true);
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test('order reads include payment, line supplier, and list-shaped fulfillment data without mutations', async () => {
+  const originalFetch = global.fetch;
+  process.env.SHOPIFY_CLIENT_ID = 'test-client';
+  process.env.SHOPIFY_CLIENT_SECRET = 'test-secret';
+  global.fetch = async (url, options = {}) => {
+    if (String(url).endsWith('/admin/oauth/access_token')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ access_token: 'test-token', expires_in: 3600 })
+      };
+    }
+    const request = JSON.parse(options.body);
+    assert.equal(request.query.includes('mutation'), false);
+    assert.match(request.query, /displayFinancialStatus/);
+    assert.match(request.query, /fulfillableQuantity/);
+    assert.match(request.query, /trackingInfo/);
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        data: {
+          orders: {
+            pageInfo: { hasNextPage: false, endCursor: null },
+            nodes: [{
+              id: 'gid://shopify/Order/1001',
+              name: '#1001',
+              displayFinancialStatus: 'PAID',
+              displayFulfillmentStatus: 'FULFILLED',
+              sourceName: 'web',
+              lineItems: {
+                pageInfo: { hasNextPage: false, endCursor: null },
+                nodes: [{
+                  title: 'Desk lamp',
+                  vendor: 'Lumanda Supply',
+                  quantity: 1,
+                  currentQuantity: 1,
+                  fulfillableQuantity: 0,
+                  requiresShipping: true
+                }]
+              },
+              fulfillments: [{
+                status: 'SUCCESS',
+                trackingInfo: [{ number: 'TEST-TRACKING', url: 'https://carrier.example/track' }]
+              }]
+            }]
+          }
+        }
+      })
+    };
+  };
+
+  try {
+    const orders = await getOrders();
+    assert.equal(orders.length, 1);
+    assert.equal(orders[0].displayFinancialStatus, 'PAID');
+    assert.equal(orders[0].lineItems.nodes[0].vendor, 'Lumanda Supply');
+    assert.equal(Array.isArray(orders[0].fulfillments), true);
+    assert.equal(orders[0].fulfillments[0].trackingInfo[0].number, 'TEST-TRACKING');
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test('order reads paginate line items beyond the first 100', async () => {
+  const originalFetch = global.fetch;
+  process.env.SHOPIFY_CLIENT_ID = 'test-client';
+  process.env.SHOPIFY_CLIENT_SECRET = 'test-secret';
+  const queries = [];
+  global.fetch = async (url, options = {}) => {
+    if (String(url).endsWith('/admin/oauth/access_token')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ access_token: 'test-token', expires_in: 3600 })
+      };
+    }
+    const query = JSON.parse(options.body).query;
+    queries.push(query);
+    assert.equal(query.includes('mutation'), false);
+    if (query.includes('orders(first: 50')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          data: {
+            orders: {
+              pageInfo: { hasNextPage: false, endCursor: null },
+              nodes: [{
+                id: 'gid://shopify/Order/1002',
+                lineItems: {
+                  pageInfo: { hasNextPage: true, endCursor: 'line-1' },
+                  nodes: [{ id: 'line-1', title: 'First item' }]
+                },
+                fulfillments: []
+              }]
+            }
+          }
+        })
+      };
+    }
+    assert.match(query, /order\(id: \$id\)/);
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        data: {
+          order: {
+            lineItems: {
+              pageInfo: { hasNextPage: false, endCursor: 'line-2' },
+              nodes: [{ id: 'line-2', title: 'Second item' }]
+            }
+          }
+        }
+      })
+    };
+  };
+
+  try {
+    const orders = await getOrders();
+    assert.equal(orders[0].lineItems.nodes.length, 2);
+    assert.equal(queries.length, 2);
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test('webhook subscription inspection is read-only and returns registered Shopify topics', async () => {
+  const originalFetch = global.fetch;
+  process.env.SHOPIFY_CLIENT_ID = 'test-client';
+  process.env.SHOPIFY_CLIENT_SECRET = 'test-secret';
+  global.fetch = async (url, options = {}) => {
+    if (String(url).endsWith('/admin/oauth/access_token')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ access_token: 'test-token', expires_in: 3600 })
+      };
+    }
+    const request = JSON.parse(options.body);
+    assert.equal(request.query.includes('mutation'), false);
+    assert.match(request.query, /webhookSubscriptions/);
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        data: {
+          webhookSubscriptions: {
+            pageInfo: { hasNextPage: false, endCursor: null },
+            nodes: [{
+              id: 'gid://shopify/WebhookSubscription/1',
+              topic: 'ORDERS_PAID',
+              uri: 'https://store.example/webhooks/shopify',
+              format: 'JSON'
+            }]
+          }
+        }
+      })
+    };
+  };
+
+  try {
+    const subscriptions = await getWebhookSubscriptions();
+    assert.equal(subscriptions.length, 1);
+    assert.equal(subscriptions[0].topic, 'ORDERS_PAID');
   } finally {
     global.fetch = originalFetch;
   }

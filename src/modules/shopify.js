@@ -35,6 +35,7 @@ class ShopifyAccessScopeError extends Error {
 }
 
 function requestError(errors, fallbackMessage) {
+  const graphQLErrors = Array.isArray(errors) ? errors : [];
   const requiredAccess = (Array.isArray(errors) ? errors : [])
     .map(error => error.extensions?.requiredAccess)
     .find(value => typeof value === 'string');
@@ -42,9 +43,15 @@ function requestError(errors, fallbackMessage) {
     /`?([a-z][a-z0-9_]*)`?\s+access scope/i
   )?.[1];
 
-  return scope
+  const error = scope
     ? new ShopifyAccessScopeError(scope)
     : new Error(fallbackMessage);
+  error.graphQLErrors = graphQLErrors.map(item => ({
+    message: item.message,
+    code: item.extensions?.code,
+    path: item.path
+  }));
+  return error;
 }
 
 function getMissingScopes(grantedScopes) {
@@ -660,22 +667,12 @@ module.exports = {
   ShopifyAccessScopeError
 };
 async function getOrders() {
-  const token = await getAccessToken();
   const orders = [];
   let cursor = null;
   let hasNextPage = true;
 
   while (hasNextPage) {
-    const response = await fetch(
-      `https://${SHOP}/admin/api/${API_VERSION}/graphql.json`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Shopify-Access-Token': token
-        },
-        body: JSON.stringify({
-          query: `query ($cursor: String) {
+    const data = await shopifyGraphQL(`query ($cursor: String) {
             orders(first: 50, after: $cursor) {
               pageInfo {
                 hasNextPage
@@ -685,9 +682,11 @@ async function getOrders() {
                 id
                 name
                 createdAt
+                updatedAt
                 cancelledAt
                 displayFinancialStatus
                 displayFulfillmentStatus
+                sourceName
                 totalPriceSet {
                   shopMoney {
                     amount
@@ -706,23 +705,85 @@ async function getOrders() {
                     currencyCode
                   }
                 }
+                lineItems(first: 100) {
+                  pageInfo {
+                    hasNextPage
+                    endCursor
+                  }
+                  nodes {
+                    id
+                    title
+                    sku
+                    quantity
+                    currentQuantity
+                    fulfillableQuantity
+                    vendor
+                    requiresShipping
+                    variant {
+                      id
+                      product {
+                        vendor
+                      }
+                    }
+                  }
+                }
+                fulfillments {
+                  id
+                  status
+                  createdAt
+                  trackingInfo {
+                    company
+                    number
+                    url
+                  }
+                }
               }
             }
-          }`,
-          variables: {cursor}
-        })
+          }`, { cursor });
+
+    const page = data.orders;
+    for (const order of page.nodes) {
+      let lineItems = order.lineItems;
+      while (lineItems.pageInfo.hasNextPage) {
+        const lineCursor = lineItems.pageInfo.endCursor;
+        const nextData = await shopifyGraphQL(`
+          query ($id: ID!, $cursor: String) {
+            order(id: $id) {
+              lineItems(first: 100, after: $cursor) {
+                pageInfo { hasNextPage endCursor }
+                nodes {
+                  id
+                  title
+                  sku
+                  quantity
+                  currentQuantity
+                  fulfillableQuantity
+                  vendor
+                  requiresShipping
+                  variant {
+                    id
+                    product { vendor }
+                  }
+                }
+              }
+            }
+          }
+        `, { id: order.id, cursor: lineCursor });
+        const nextPage = nextData.order?.lineItems;
+        if (!nextPage || (nextPage.pageInfo.hasNextPage &&
+            nextPage.pageInfo.endCursor === lineCursor)) {
+          throw new Error('Shopify order line-item pagination stalled');
+        }
+        lineItems.nodes.push(...nextPage.nodes);
+        lineItems.pageInfo = nextPage.pageInfo;
       }
-    );
-
-    const data = await response.json();
-
-    if (!response.ok || data.errors) {
-      throw new Error('Shopify order retrieval failed');
     }
 
-    const page = data.data.orders;
     orders.push(...page.nodes);
     hasNextPage = page.pageInfo.hasNextPage;
+    if (hasNextPage && page.pageInfo.endCursor === cursor) {
+      throw new Error('Shopify order pagination stalled');
+    }
     cursor = page.pageInfo.endCursor;
   }
 
@@ -730,3 +791,78 @@ async function getOrders() {
 }
 
 module.exports.getOrders = getOrders;
+
+async function getOrderById(orderId) {
+  if (typeof orderId !== 'string' ||
+      !/^gid:\/\/shopify\/Order\/\d+$/.test(orderId)) {
+    throw new Error('Invalid Shopify order ID');
+  }
+  const data = await shopifyGraphQL(`
+    query ($id: ID!) {
+      order(id: $id) {
+        id
+        name
+        createdAt
+        updatedAt
+        cancelledAt
+        displayFinancialStatus
+        displayFulfillmentStatus
+        sourceName
+        totalPriceSet { shopMoney { amount currencyCode } }
+        totalRefundedSet { shopMoney { amount currencyCode } }
+        lineItems(first: 100) {
+          pageInfo { hasNextPage endCursor }
+          nodes {
+            id
+            title
+            sku
+            quantity
+            currentQuantity
+            fulfillableQuantity
+            vendor
+            requiresShipping
+            variant { id product { vendor } }
+          }
+        }
+        fulfillments {
+          id
+          status
+          createdAt
+          trackingInfo { company number url }
+        }
+      }
+    }
+  `, { id: orderId });
+  if (!data.order) throw new Error('Shopify order not found');
+  return data.order;
+}
+
+module.exports.getOrderById = getOrderById;
+
+async function getWebhookSubscriptions() {
+  const subscriptions = [];
+  let cursor = null;
+  let hasNextPage = true;
+  while (hasNextPage) {
+    const data = await shopifyGraphQL(`
+      query ($cursor: String) {
+        webhookSubscriptions(first: 100, after: $cursor) {
+          pageInfo { hasNextPage endCursor }
+          nodes { id topic uri format }
+        }
+      }
+    `, { cursor });
+    const page = data.webhookSubscriptions;
+    if (!page) throw new Error('Shopify webhook subscription data unavailable');
+    subscriptions.push(...page.nodes);
+    hasNextPage = page.pageInfo.hasNextPage;
+    if (hasNextPage && page.pageInfo.endCursor === cursor) {
+      throw new Error('Shopify webhook subscription pagination stalled');
+    }
+    cursor = page.pageInfo.endCursor;
+  }
+  return subscriptions;
+}
+
+module.exports.getWebhookSubscriptions = getWebhookSubscriptions;
+module.exports.API_VERSION = API_VERSION;
