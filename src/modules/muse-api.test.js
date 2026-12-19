@@ -1,0 +1,12 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {validVideo,createMuseRouter}=require('./muse-api');
+const express=require('express');
+test('Muse router can be constructed without credentials',()=>assert.ok(createMuseRouter(express)));
+const base={video_id:'v1',platform:'facebook',product_id:'gid://shopify/Product/123',published_at:'2026-12-19T16:00:00.000Z',metrics_at:'2026-12-19T17:00:00.000Z',views:0,orders_attributed:null};
+test('zero measured metrics and null unknown metrics accepted',()=>assert.equal(validVideo(base,'lumandas',Date.parse('2026-12-19T17:00:00Z')),null));
+test('negative metrics rejected',()=>assert.match(validVideo({...base,views:-1},'lumandas',Date.parse('2026-12-19T17:00:00Z')),/views/));
+test('LMS requires campaign ID',()=>assert.match(validVideo(base,'lms',Date.parse('2026-12-19T17:00:00Z')),/campaign_id/));
+test('future timestamps beyond five minutes rejected',()=>assert.match(validVideo(base,'lumandas',Date.parse('2026-12-19T16:54:59Z')),/future/));
+test('invalid platform rejected',()=>assert.match(validVideo({...base,platform:'youtube'},'lumandas',Date.parse('2026-12-19T17:00:00Z')),/platform/));
