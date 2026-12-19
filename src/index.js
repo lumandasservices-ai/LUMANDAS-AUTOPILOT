@@ -114,6 +114,9 @@ app.post('/login', auth.loginLimiter, (req, res) => {
   });
 });
 
+// Muse API uses scoped bearer authentication, independent of owner sessions.
+app.use('/api/muse/v1', require('./modules/muse-api').createMuseRouter(express));
+
 app.use(auth.requireOwner);
 
 app.post('/logout', (req, res) => {
